@@ -712,3 +712,67 @@ test('simulated 1P games finish with sane scores', () => {
   const avg = total / 200;
   assert.ok(avg > 50 && avg < 2000, `average score ${avg} out of expected range`);
 });
+
+// --- Online play: hidden simultaneous rounds ---
+function playOnline(seed, rounds) {
+  // two "devices", each with its own Game; pseudo-random scripted players
+  const dev = [0,1].map(() => new Game({ mode: 2, seed, splitShops: true }));
+  let r = seed;
+  const rnd = () => (r = (Math.imul(r, 1103515245) + 12345) >>> 0) / 2**32;
+  let fizz = 0;
+  for (let n = 0; n < rounds && !dev[0].over; n++) {
+    const snaps = dev.map((g) => g.snapshotRound());
+    assert.deepEqual(snaps[0].flags, snaps[1].flags);
+    const acts = [[], []];
+    for (const me of [0,1]) {
+      const g = dev[me];
+      for (let k = 0; k < 8; k++) {
+        const x = rnd();
+        if (x < 0.5) { const slot = Math.floor(rnd()*4); const res = g.buyTicket(me, slot); if (res.ok) acts[me].push({t:'buy', id: res.ticket.id}); }
+        else if (x < 0.6) { if (g.refreshTickets(me).ok) acts[me].push({t:'refresh'}); }
+        else { const slot = Math.floor(rnd()*2); const sp = spellById(g.players[me].spells[slot]); if (!sp) continue;
+          const t = g.spellTargets(me, slot); const step = sp.needsTarget ? t[Math.floor(rnd()*t.length)] : null;
+          const res = g.castSpell(me, slot, step ?? null); if (res.ok) acts[me].push({t:'spell', id: sp.id, step}); }
+      }
+    }
+    dev.forEach((g, d) => {
+      g.restoreRound(snaps[d]);
+      for (const p of g.resolveOrder()) for (const a of acts[p]) { if (!g.applyAction(p, a).ok) fizz++; }
+      // first resolver's replay must equal what they saw locally: checked below via checksum parity
+      g.roll();
+    });
+    assert.equal(dev[0].checksum(), dev[1].checksum(), 'desync at round ' + n);
+    assert.deepEqual(dev[0].players, dev[1].players);
+  }
+  return { fizz, ep: dev[0].players.map((p) => p.ep), round: dev[0].round };
+}
+test('online: two devices stay in lockstep through hidden rounds', () => {
+  let total = 0;
+  for (let seed = 1; seed <= 60; seed++) total += playOnline(seed, 60).round;
+  assert.ok(total > 300);
+});
+test('online: first resolver replays exactly what they saw', () => {
+  const g = new Game({ mode: 2, seed: 7, splitShops: true });
+  const snap = g.snapshotRound();
+  const res = g.buyTicket(0, 1);
+  const local = JSON.stringify(g.players[0].board);
+  g.restoreRound(snap);
+  assert.equal(g.players[0].coins, CONFIG.startingCoins);
+  g.applyAction(0, { t: 'buy', id: res.ticket.id });
+  assert.equal(JSON.stringify(g.players[0].board), local);
+});
+test('online: a paid refresh on one device does not disturb the shared dice', () => {
+  const a = new Game({ mode: 2, seed: 5, splitShops: true });
+  const b = new Game({ mode: 2, seed: 5, splitShops: true });
+  a.refreshTickets(0); a.refreshTickets(0);
+  assert.deepEqual(a.roll().filter((e) => e.type === 'roll'), b.roll().filter((e) => e.type === 'roll'));
+  assert.deepEqual(a.players[1].tickets, b.players[1].tickets);
+});
+test('online: spell on a vanished target fizzles without charging', () => {
+  const g = new Game({ mode: 2, seed: 3, splitShops: true });
+  g.players[0].ep = 100;
+  const spell = SPELLS.find((s) => s.type === SPELL_TYPES.STEAL && g.isActive(s.mascotId));
+  const res = g.applyAction(0, { t: 'spell', id: spell.id, step: 55 });
+  assert.equal(res.ok, false);
+  assert.equal(g.players[0].ep, 100);
+});

@@ -24,6 +24,11 @@ Then visit <http://localhost:8642>.
 
 - **1 Player** — 10 rounds; score 1000+ Gold to make the leaderboard.
 - **2 Players** — hotseat; first to 1000 Gold wins.
+- **Online** — 2 players on two devices. One hosts and shares a 4-letter room
+  code (or invite link); the other joins. Bets and manipulations stay secret
+  until both players hit Roll, then everything is revealed and the dice roll.
+  Browsers connect directly (WebRTC via the public PeerJS service), so there is
+  no server to run. Add `?net=local` to pair two tabs of one browser offline.
 - **vs Bot** — battle 🐣 Rookie Randy, 🐂 Billy Bull, or 🐻 Baldy Bear; the bot
   takes its turn automatically when you hit Roll.
 - **Roguelike** — 15 rounds with Gold checkpoints at rounds 3/6/9/12 (50/300/600/1000;
@@ -63,6 +68,7 @@ src/data.js         game data extracted from the Excel prototype
 src/engine.js       pure game engine (no DOM) — port of the VBA logic
 src/rng.js          seedable RNG
 src/ui.js           DOM rendering + input
+src/net.js          online play transport (PeerJS / WebRTC)
 src/mascotArt.js    original SVG mascot art
 test/               engine tests (node --test)
 docs/               prototype extraction notes

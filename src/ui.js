@@ -11,6 +11,7 @@ import { mascotSvg } from './mascotArt.js';
 import { collectProbability, oddsLabel } from './odds.js';
 import { TUTORIAL_STEPS } from './tutorial.js';
 import { BOT_LEVELS, botName, botTakeTurn } from './bot.js';
+import { openRoom, makeCode, cleanCode } from './net.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -29,12 +30,23 @@ export class UI {
     this.game = null;
     this.targeting = null; // {player, slot, spell, steps}
     this.logLines = [];
+    this.net = null; // online game: {chan, role, me, locked, actions, ...}
     this.renderStart();
+    // An invite link (?join=CODE) drops the visitor straight into that room.
+    const params = new URLSearchParams(location.search);
+    const invite = cleanCode(params.get('join'));
+    if (invite.length === 4) {
+      params.delete('join');
+      const rest = params.toString();
+      history.replaceState(null, '', location.pathname + (rest ? `?${rest}` : ''));
+      this.showOnlinePicker(invite);
+    }
   }
 
   // --- Screens -------------------------------------------------------------
 
   renderStart() {
+    this.closeNet();
     this.root.innerHTML = `
       <div class="start-screen">
         <div class="start-card">
@@ -67,6 +79,11 @@ export class UI {
                 <span class="tile-name">Hotseat</span>
                 <span class="tile-sub">first to ${CONFIG.twoPlayerGoal} Gold wins</span>
               </button>
+              <button class="mode-tile tile-online" id="online-btn">
+                <span class="tile-emoji">🌐</span>
+                <span class="tile-name">Online</span>
+                <span class="tile-sub">two devices &middot; secret bets</span>
+              </button>
             </div>
           </div>
           <div class="start-utility">
@@ -90,6 +107,7 @@ export class UI {
     });
     $('#tutorial-btn', this.root)?.addEventListener('click', () => this.showTutorial());
     $('#vs-bot-btn', this.root)?.addEventListener('click', () => this.showBotPicker());
+    $('#online-btn', this.root)?.addEventListener('click', () => this.showOnlinePicker());
     $('#rogue-btn', this.root)?.addEventListener('click', () => this.showRoguePicker());
     $('#leaderboard-btn', this.root)?.addEventListener('click', () => {
       this.modal(`<h2>🏆 Leaderboard</h2>
@@ -134,7 +152,295 @@ export class UI {
   }
 
   playerName(p) {
+    if (this.net) return p === this.net.me ? 'You' : 'Opponent';
     return p === 1 && this.botLevel ? botName(this.botLevel) : PLAYER_NAMES[p];
+  }
+
+  // --- Online play -----------------------------------------------------------
+  // Both devices build the same game from a shared seed. During a round each
+  // player acts only on their own device — nothing is sent. Hitting Roll locks
+  // you in; once both are locked the two action lists are swapped, both
+  // devices replay them from the round-start snapshot (see engine
+  // applyAction), show the reveal for a beat, then roll the same dice.
+
+  showOnlinePicker(inviteCode = '') {
+    const overlay = document.createElement('div');
+    overlay.className = 'overlay';
+    this.root.appendChild(overlay);
+    const show = (html) => {
+      overlay.innerHTML = `<div class="overlay-card online-card">${html}
+        <button class="btn" id="online-cancel">Cancel</button></div>`;
+      $('#online-cancel', overlay).addEventListener('click', () => {
+        this.closeNet();
+        overlay.remove();
+      });
+    };
+    const connect = async (role, code, handlers) => {
+      const net = this.net = { role, me: role === 'host' ? 0 : 1, chan: null };
+      const live = () => this.net === net;
+      const chan = await openRoom(role, code, {
+        onOpen: () => { if (live()) handlers.onOpen(); },
+        onMessage: (msg) => { if (live()) this.onNetMessage(msg); },
+        onClose: () => { if (live()) this.onNetClosed(); },
+        onError: (text) => {
+          if (!live()) return;
+          this.closeNet();
+          handlers.onError(text);
+        },
+      });
+      if (!live()) return chan.close(); // cancelled or failed while setting up
+      net.chan = chan;
+      handlers.onReady?.();
+    };
+    const host = () => {
+      const code = makeCode();
+      const local = new URLSearchParams(location.search).get('net') === 'local';
+      const link = `${location.origin}${location.pathname}?join=${code}${local ? '&net=local' : ''}`;
+      show('<h2>🌐 Setting up your room…</h2>');
+      connect('host', code, {
+        onReady: () => {
+          show(`<h2>🌐 Your room code</h2>
+            <div class="room-code">${code}</div>
+            <p>Your friend opens Market Party on their device, taps <b>Online</b> and enters this
+            code &mdash; or just opens your invite link.</p>
+            <p><button class="btn btn-primary" id="copy-invite">📋 Copy invite link</button></p>
+            <p class="hint">⏳ Waiting for your friend to join…</p>`);
+          $('#copy-invite', overlay).addEventListener('click', async (e) => {
+            try {
+              await navigator.clipboard.writeText(link);
+              e.target.textContent = '✅ Link copied!';
+            } catch {
+              e.target.outerHTML = `<input class="invite-link" readonly value="${link}">`;
+            }
+          });
+        },
+        onOpen: () => this.startRematch(),
+        onError: (text) => (text === 'taken' ? host() : menu(text)), // code collision: pick another
+      });
+    };
+    const join = (code) => {
+      show(`<h2>🌐 Joining ${code}…</h2><p class="hint">Looking for the room.</p>`);
+      connect('guest', code, {
+        onOpen: () => show('<h2>🌐 Connected!</h2><p class="hint">Starting the game…</p>'),
+        onError: (text) => menu(text),
+      });
+      // Some networks block direct device-to-device links; don't hang forever.
+      const attempt = this.net;
+      setTimeout(() => {
+        if (this.net !== attempt || attempt.started) return;
+        this.closeNet();
+        menu("Couldn't connect to that room. Check the code, or try a different network.");
+      }, 20000);
+    };
+    const menu = (error = '') => {
+      show(`<h2>🌐 Play online</h2>
+        <p>Two players, two devices. Your bets and manipulations stay <b>secret</b> until you
+        both hit Roll.</p>
+        ${error ? `<p class="online-error">${escapeHtml(error)}</p>` : ''}
+        <div class="start-buttons">
+          <button class="btn btn-primary" id="host-btn">Host a game</button>
+        </div>
+        <div class="lb-save">
+          <input id="join-code" maxlength="4" placeholder="CODE" autocomplete="off" autocapitalize="characters" spellcheck="false">
+          <button class="btn btn-primary" id="join-btn">Join</button>
+        </div>`);
+      $('#host-btn', overlay).addEventListener('click', host);
+      const input = $('#join-code', overlay);
+      const go = () => {
+        const code = cleanCode(input.value);
+        if (code.length !== 4) return this.toast('Enter the 4-letter room code');
+        join(code);
+      };
+      $('#join-btn', overlay).addEventListener('click', go);
+      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+    };
+    if (inviteCode) join(inviteCode);
+    else menu();
+  }
+
+  closeNet() {
+    const net = this.net;
+    this.net = null;
+    net?.chan?.close();
+  }
+
+  async onNetClosed() {
+    const net = this.net;
+    while (this.animating) await sleep(200); // let a roll in progress finish
+    if (this.net !== net) return;
+    this.renderStart(); // also drops the dead connection
+    this.modal(`<h2>🔌 Opponent disconnected</h2>
+      <p>The connection to the other player was lost, so the game has ended.</p>`);
+  }
+
+  // Host only: pick the seed and start (or restart) the game on both devices.
+  startRematch() {
+    const seed = (Math.random() * 2 ** 32) >>> 0;
+    this.net.chan.send({ t: 'start', seed });
+    this.startOnlineGame(seed);
+  }
+
+  requestRematch() {
+    if (this.net.role === 'host') this.startRematch();
+    else {
+      this.net.chan.send({ t: 'rematch' });
+      this.toast('Asked the host for a rematch…');
+    }
+  }
+
+  startOnlineGame(seed) {
+    Object.assign(this.net, {
+      started: true,
+      locked: false,    // I've hit Roll this round
+      sentActs: false,  // my action list has gone out
+      resolving: false, // reveal + roll in progress
+      actions: [],      // what I did this round (secret until both lock)
+      peerLocked: {},   // round -> opponent has hit Roll
+      peerActs: {},     // round -> opponent's revealed action list
+      hashes: {},       // round -> my post-roll state fingerprint
+      peerHashes: {},
+    });
+    this.botLevel = null;
+    this.game = new Game({ mode: 2, seed, splitShops: true });
+    this.net.snapshot = this.game.snapshotRound();
+    this.resetGameUi();
+    this.log('🌐 Online game started! Your Bets and Manipulations stay secret until you both hit Roll.');
+    this.renderGame();
+    this.playIntro();
+  }
+
+  async onNetMessage(msg) {
+    const net = this.net;
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.t === 'start' || msg.t === 'rematch') {
+      // Never swap games in the middle of a roll animation.
+      while (this.animating) await sleep(200);
+      if (this.net !== net) return;
+      if (msg.t === 'start' && net.role === 'guest') this.startOnlineGame(msg.seed >>> 0);
+      if (msg.t === 'rematch' && net.role === 'host' && this.game?.over) this.startRematch();
+    } else if (msg.t === 'lock') {
+      net.peerLocked[msg.round] = true;
+      const pill = $('#opp-status', this.root);
+      if (pill) pill.textContent = this.oppStatus();
+      this.tryAdvance();
+    } else if (msg.t === 'acts') {
+      net.peerActs[msg.round] = Array.isArray(msg.actions) ? msg.actions.slice(0, 60) : [];
+      this.tryAdvance();
+    } else if (msg.t === 'sync') {
+      net.peerHashes[msg.round] = msg.h;
+      this.checkSync(msg.round);
+    }
+  }
+
+  oppStatus() {
+    const g = this.game;
+    if (g.over || this.net.resolving) return '';
+    return this.net.peerLocked[g.round] ? '✅ ready to roll' : '🤔 choosing…';
+  }
+
+  // Roll button, online: commit this round's choices and wait for the opponent.
+  lockIn() {
+    const net = this.net;
+    if (net.locked || !this.game) return;
+    this.targeting = null;
+    net.locked = true;
+    net.chan.send({ t: 'lock', round: this.game.round });
+    this.renderGame();
+    this.tryAdvance();
+  }
+
+  // Action lists are only exchanged once BOTH players have locked in, so
+  // neither device holds the other's choices while its player can still act.
+  tryAdvance() {
+    const net = this.net;
+    if (!net || !net.locked || net.resolving || !this.game) return;
+    const round = this.game.round;
+    if (net.peerLocked[round] && !net.sentActs) {
+      net.sentActs = true;
+      net.chan.send({ t: 'acts', round, actions: net.actions });
+    }
+    if (net.sentActs && net.peerActs[round]) this.resolveRound(net.peerActs[round]);
+  }
+
+  // Log line for one replayed action (the opponent's are news to this player).
+  actionText(p, action, res) {
+    const who = this.playerName(p);
+    if (!res.ok) {
+      const what = res.spell ? `Manipulation (${res.spell.description})` : 'action';
+      return `💨 ${who === 'You' ? 'Your' : "Opponent's"} ${what} fizzled &mdash; ${res.reason}. Nothing was spent.`;
+    }
+    if (action.t === 'buy') {
+      const t = res.ticket;
+      return `${who} bet 💵${t.cost} on ${mascotById(t.mascotId).name}: ${GOLD}${t.reward} Gold on step ${res.placed.map((x) => x.step).join(' & ')}.`;
+    }
+    if (action.t === 'refresh') return `${who} refreshed Bets for 💵${res.cost}.`;
+    return `${who} executed: ${res.spell.description}${this.spellDetail(res, action.step)}`;
+  }
+
+  spellDetail(res, step) {
+    if (res.collected) return ` &mdash; collected ${GOLD}${res.collected} instantly!`;
+    if (res.stolen) return ` &mdash; stole ${GOLD}${res.stolen}!`;
+    if (res.movedTo !== undefined) return ` &mdash; moved to step ${res.movedTo}.`;
+    if (res.newValue !== undefined) return ` &mdash; step ${step} now ${GOLD}${res.newValue}.`;
+    return '.';
+  }
+
+  // Both players are locked in: rebuild the round from its start with both
+  // action lists, show everything for a couple of seconds, then roll.
+  async resolveRound(peerActions) {
+    const g = this.game;
+    const net = this.net;
+    const me = net.me;
+    const opp = 1 - me;
+    net.resolving = true;
+    this.targeting = null;
+    this.animating = true;
+
+    // My shop offers are private to this device; keep them through the rewind.
+    const mine = g.players[me];
+    const shop = {
+      tickets: mine.tickets, ticketSold: mine.ticketSold,
+      spells: mine.spells, spellSold: mine.spellSold,
+    };
+    const before = net.snapshot;
+    g.restoreRound(before);
+    const oppSpells = [];
+    let oppBets = 0;
+    for (const p of g.resolveOrder()) {
+      for (const action of (p === me ? net.actions : peerActions)) {
+        const res = g.applyAction(p, action);
+        // My own successful actions were already logged as I made them.
+        if (p === opp || !res.ok) this.log(this.actionText(p, action, res), res.ok ? '' : 'news');
+        if (p === opp && res.ok && action.t === 'buy') oppBets += 1;
+        if (p === opp && res.ok && action.t === 'spell') oppSpells.push(res.spell.description);
+      }
+    }
+    Object.assign(g.players[me], shop);
+
+    this.renderGame();
+    $('#roll-btn', this.root)?.setAttribute('disabled', '');
+    for (const p of [0, 1]) this.highlightNewChips(p, before.players[p].board);
+    this.floatSpend(opp, 'coins', before.players[opp].coins - g.players[opp].coins, '💵');
+    this.floatSpend(opp, 'ep', before.players[opp].ep - g.players[opp].ep, GOLD);
+    const banner = document.createElement('div');
+    banner.className = 'reveal-banner';
+    banner.innerHTML = `<b>👀 Bets revealed!</b>
+      <span>Opponent: ${oppBets} bet${oppBets === 1 ? '' : 's'}${
+        oppSpells.map((d) => ` &middot; ✨ ${d}`).join('')}</span>`;
+    document.body.appendChild(banner);
+    await sleep(oppSpells.length ? 3400 : 2600);
+    banner.remove();
+    if (this.net !== net) return; // opponent dropped during the reveal
+    await this.runRoll();
+  }
+
+  checkSync(round) {
+    const net = this.net;
+    if (net.hashes[round] === undefined || net.peerHashes[round] === undefined) return;
+    if (net.hashes[round] !== net.peerHashes[round]) {
+      this.modal(`<h2>⚠️ Out of sync</h2>
+        <p>The two devices disagree about the game. Sorry &mdash; please start a new game.</p>`);
+    }
   }
 
   // The board always shows 4 lane slots. Roguelike fills them left to right
@@ -151,6 +457,17 @@ export class UI {
   newGame(mode, botLevel = null, difficulty = 'normal') {
     this.botLevel = botLevel;
     this.game = new Game({ mode, difficulty });
+    this.resetGameUi();
+    this.log(botLevel
+      ? `New game vs ${botName(botLevel)}! Make some Bets, then Roll — your opponent moves when you do.`
+      : mode === 'rogue'
+        ? `${ROGUE_DIFFICULTIES[difficulty].emoji} ${ROGUE_DIFFICULTIES[difficulty].label} roguelike run started! Hit every checkpoint or the run ends. Win with ${this.game.rogueCfg.targets[ROGUE.rounds]} Gold after round ${ROGUE.rounds}.`
+        : `New ${mode}-player game. Make some Bets, then Roll!`);
+    this.renderGame();
+    this.playIntro();
+  }
+
+  resetGameUi() {
     this.logLines = [];
     this.targeting = null;
     this.skipPromise = null;
@@ -159,23 +476,21 @@ export class UI {
     this.scoreSaved = false;
     this.lastScoreIndex = null;
     this.resultsDismissed = false;
-    this.log(botLevel
-      ? `New game vs ${botName(botLevel)}! Make some Bets, then Roll — your opponent moves when you do.`
-      : mode === 'rogue'
-        ? `${ROGUE_DIFFICULTIES[difficulty].emoji} ${ROGUE_DIFFICULTIES[difficulty].label} roguelike run started! Hit every checkpoint or the run ends. Win with ${this.game.rogueCfg.targets[ROGUE.rounds]} Gold after round ${ROGUE.rounds}.`
-        : `New ${mode}-player game. Make some Bets, then Roll!`);
-    this.renderGame();
-    (async () => {
-      await this.showRoundBanner(1);
-      if (this.game.rogue) await this.showTrancheGoal();
-      for (const e of this.game.startEvents) {
-        if (e.type === 'news') {
-          this.log(e.message, 'news');
-          await this.showNewsPopup(e);
-        }
+  }
+
+  // Opening sequence of a fresh game: round banner, goals, pre-game news.
+  async playIntro() {
+    const game = this.game;
+    await this.showRoundBanner(1);
+    if (game.rogue) await this.showTrancheGoal();
+    for (const e of game.startEvents) {
+      if (e.type === 'news') {
+        this.log(e.message, 'news');
+        await this.showNewsPopup(e);
       }
-      this.renderGame(); // refresh the news banner / alert boxes
-    })();
+    }
+    // Refresh the news banner / alert boxes — unless a roll already started.
+    if (this.game === game && !this.animating) this.renderGame();
   }
 
   // --- Main render -----------------------------------------------------------
@@ -199,7 +514,8 @@ export class UI {
         </section>
         <div class="side">
           ${this.renderRollPanel()}
-          <section class="panels">${g.players.map((_, p) => this.renderPlayerPanel(p)).join('')}</section>
+          <section class="panels">${(this.net ? [this.net.me, 1 - this.net.me] : g.players.map((_, p) => p))
+            .map((p) => this.renderPlayerPanel(p)).join('')}</section>
           <section class="log-panel"><h3>Game log</h3><div class="log" id="log">${this.logHtml()}</div></section>
         </div>
       </main>
@@ -365,7 +681,9 @@ export class UI {
             <button class="btn btn-tiny" id="skip-btn" hidden>⏭ Skip</button>
             ${g.over
               ? '<button class="btn btn-primary" id="results-btn">🏁 Results</button>'
-              : '<button class="btn btn-roll" id="roll-btn">🎲 ROLL</button>'}
+              : this.net?.locked && !this.net.resolving
+                ? '<button class="btn btn-roll" id="roll-btn" disabled>⏳ Waiting for opponent…</button>'
+                : '<button class="btn btn-roll" id="roll-btn">🎲 ROLL</button>'}
           </div>
         </div>
         <div class="dice-row">
@@ -569,11 +887,27 @@ export class UI {
     const player = g.players[p];
     const level = g.playerLevel(p);
     const isBot = p === 1 && this.botLevel;
+    const stats = `
+          <span class="stat info-click" data-info="coins" title="How the Dollar bank works">💵 <b>${player.coins}</b></span>
+          <span class="stat info-click" data-info="ep" title="How Gold works">${GOLD} <b>${player.ep}</b> Gold</span>
+          <span class="stat level info-click" data-info="ep" title="How Gold Levels work">Level ${level}</span>`;
+    // Online: the opponent's shop lives on their device — show only their bank.
+    if (this.net && p !== this.net.me) {
+      return `
+      <div class="player-panel opp-panel" data-player="${p}" style="--pc:${PLAYER_COLORS[p]}">
+        <div class="player-head">
+          <b>${this.playerName(p)}</b>
+          <span class="hint bot-hint" id="opp-status">${this.oppStatus()}</span>${stats}
+        </div>
+      </div>`;
+    }
+    const lockedIn = this.net?.locked;
     return `
-      <div class="player-panel ${isBot ? 'bot-panel' : ''}" data-player="${p}" style="--pc:${PLAYER_COLORS[p]}">
+      <div class="player-panel ${isBot ? 'bot-panel' : ''} ${lockedIn ? 'locked-in' : ''}" data-player="${p}" style="--pc:${PLAYER_COLORS[p]}">
         <div class="player-head">
           <b>${this.playerName(p)}</b>
           ${isBot ? '<span class="hint bot-hint">plays when you Roll</span>' : ''}
+          ${lockedIn && !this.net.resolving ? '<span class="hint bot-hint">🔒 locked in</span>' : ''}
           <span class="stat info-click" data-info="coins" title="How the Dollar bank works">💵 <b>${player.coins}</b></span>
           <span class="stat info-click" data-info="ep" title="How Gold works">${GOLD} <b>${player.ep}</b> Gold</span>
           <span class="stat level info-click" data-info="ep" title="How Gold Levels work">Level ${level}</span>
@@ -650,28 +984,35 @@ export class UI {
       </div>`;
   }
 
+  // No shop actions mid-animation, or online once this player has locked in.
+  inputLocked() {
+    return this.animating || !!this.net?.locked;
+  }
+
   wirePanels() {
     this.root.querySelectorAll('[data-action="buy-ticket"]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        if (this.animating) return;
+        if (this.inputLocked()) return;
         const p = Number(btn.dataset.player);
         const slot = Number(btn.dataset.slot);
         const res = this.game.buyTicket(p, slot);
         if (!res.ok) return this.toast(res.reason);
         const t = res.ticket;
+        this.net?.actions.push({ t: 'buy', id: t.id });
         this.log(`${this.playerName(p)} bet 💵${t.cost} on ${mascotById(t.mascotId).name}: ${GOLD}${t.reward} Gold on step ${res.placed.map((x) => x.step).join(' & ')}.`);
         this.renderGame();
       });
     });
     this.root.querySelectorAll('[data-action="cast-spell"]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        if (this.animating) return;
+        if (this.inputLocked()) return;
         const p = Number(btn.dataset.player);
         const slot = Number(btn.dataset.slot);
         const spell = spellById(this.game.players[p].spells[slot]);
         if (!spell.needsTarget) {
           const res = this.game.castSpell(p, slot);
           if (!res.ok) return this.toast(res.reason);
+          this.net?.actions.push({ t: 'spell', id: spell.id });
           this.log(`${this.playerName(p)} executed: ${spell.description}.`);
           this.renderGame();
         } else {
@@ -687,12 +1028,13 @@ export class UI {
     });
     this.root.querySelectorAll('[data-action="refresh"]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        if (this.animating) return;
+        if (this.inputLocked()) return;
         const p = Number(btn.dataset.player);
         const cost = this.game.refreshCost(p);
         const res = this.game.refreshTickets(p);
         if (!res.ok) return this.toast(res.reason);
-        this.log(`${this.playerName(p)} refreshed their Bets for 💵${cost}.`);
+        this.net?.actions.push({ t: 'refresh' });
+        this.log(`${this.playerName(p)} refreshed ${this.net ? 'the' : 'their'} Bets for 💵${cost}.`);
         this.renderGame();
       });
     });
@@ -730,12 +1072,8 @@ export class UI {
         if (!res.ok) {
           this.toast(res.reason);
         } else {
-          let detail = '';
-          if (res.collected) detail = ` &mdash; collected ${GOLD}${res.collected} instantly!`;
-          else if (res.stolen) detail = ` &mdash; stole ${GOLD}${res.stolen}!`;
-          else if (res.movedTo !== undefined) detail = ` &mdash; moved to step ${res.movedTo}.`;
-          else if (res.newValue !== undefined) detail = ` &mdash; step ${step} now ${GOLD}${res.newValue}.`;
-          this.log(`${this.playerName(player)} executed: ${spell.description}${detail}`);
+          this.net?.actions.push({ t: 'spell', id: spell.id, step });
+          this.log(`${this.playerName(player)} executed: ${spell.description}${this.spellDetail(res, step)}`);
         }
         // The Move manipulation animates the gold's journey; everything else
         // just re-renders.
@@ -753,6 +1091,7 @@ export class UI {
 
   async doRoll() {
     if (this.animating || this.game.over) return;
+    if (this.net) return this.lockIn();
     this.targeting = null;
     this.animating = true;
 
@@ -773,8 +1112,23 @@ export class UI {
         await sleep(1500);
       }
     }
+    await this.runRoll();
+  }
 
+  // Roll the dice and play the whole between-rounds sequence.
+  async runRoll() {
     const events = this.game.roll();
+    if (this.net) {
+      // The roll leaves both devices on identical state: start the next
+      // round's secret planning from here, and cross-check with the opponent.
+      const net = this.net;
+      const round = this.game.round;
+      Object.assign(net, { locked: false, sentActs: false, resolving: false, actions: [] });
+      net.snapshot = this.game.snapshotRound();
+      net.hashes[round] = this.game.checksum();
+      net.chan.send({ t: 'sync', round, h: net.hashes[round] });
+      this.checkSync(round);
+    }
     const rollBtn = $('#roll-btn', this.root);
     if (rollBtn) rollBtn.disabled = true;
     this.skipRequested = false;
@@ -1316,7 +1670,9 @@ export class UI {
         ${this.leaderboardHtml(this.lastScoreIndex)}`;
     } else {
       const [a, b] = g.players.map((x) => x.ep);
-      headline = g.winner === 'tie' ? "🤝 It's a tie!" : `🏆 ${this.playerName(g.winner)} wins!`;
+      headline = g.winner === 'tie' ? "🤝 It's a tie!"
+        : !this.net ? `🏆 ${this.playerName(g.winner)} wins!`
+        : g.winner === this.net.me ? '🏆 You win!' : '😵 Opponent wins!';
       detail = `Final score: <b>${a}</b> to <b>${b}</b>.`;
     }
     return `
@@ -1328,7 +1684,7 @@ export class UI {
           ${leaderboard}
           <div class="over-actions">
             <button class="btn" id="close-results">Close &mdash; see the board</button>
-            <button class="btn btn-primary" id="play-again">Play again</button>
+            <button class="btn btn-primary" id="play-again">${this.net ? 'Rematch' : 'Play again'}</button>
           </div>
         </div>
       </div>`;
@@ -1473,6 +1829,9 @@ export class UI {
           <li><b>Up only / Down only</b> (5–25 Gold) / <b>Freeze</b> (25 Gold) — control a mascot's next roll.
             These affect the mascot itself, so <i>both</i> players feel it. Freeze (like Halve
             and Steal) only appears in 2 player games.</li>
+          ${this.net ? `<li><b>Online:</b> manipulations stay secret and land at the reveal. Players take
+            turns resolving first (the host on odd rounds). If the bounty you aimed at is gone by
+            then, the manipulation fizzles and costs nothing.</li>` : ''}
         </ul>`);
     } else if (topic === 'news') {
       // Only mascots in the current game can make news.
@@ -1632,6 +1991,7 @@ export class UI {
 document.addEventListener('click', (e) => {
   if (e.target.id === 'play-again') {
     const ui = window.__marketPartyUI;
-    if (ui) ui.renderStart();
+    if (ui?.net) ui.requestRematch();
+    else if (ui) ui.renderStart();
   }
 });

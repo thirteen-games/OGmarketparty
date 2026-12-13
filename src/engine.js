@@ -36,7 +36,7 @@ function newPlayer() {
 }
 
 export class Game {
-  constructor({ mode = 1, seed, difficulty = 'normal' } = {}) {
+  constructor({ mode = 1, seed, difficulty = 'normal', splitShops = false } = {}) {
     // Roguelike is single-player with a growing mascot roster and checkpoints.
     this.rogue = mode === 'rogue';
     if (this.rogue) mode = 1;
@@ -46,6 +46,12 @@ export class Game {
     this.rogueCfg = this.rogue ? ROGUE_DIFFICULTIES[difficulty] : null;
     if (this.rogue && !this.rogueCfg) throw new Error(`unknown difficulty: ${difficulty}`);
     this.rng = makeRng(seed);
+    // Online play: each player's shop draws come from a private stream,
+    // re-seeded every round from (seed, player, round). The shared rng is then
+    // only consumed by rolls and news, so both devices stay in lockstep no
+    // matter how often either player refreshes mid-round.
+    this.splitShops = splitShops;
+    this.shopRngs = [];
     this.mode = mode;
     this.round = 0;
     this.over = false;
@@ -163,7 +169,11 @@ export class Game {
 
   // --- Shops -------------------------------------------------------------
 
-  drawTicketTier(level, exclude = null) {
+  shopRng(p) {
+    return this.splitShops ? this.shopRngs[p] : this.rng;
+  }
+
+  drawTicketTier(level, exclude = null, rng = this.rng) {
     let entries = Object.entries(TICKET_TIER_WEIGHTS)
       .map(([tier, w]) => ({ value: Number(tier), weight: w[level - 1] }))
       .filter((e) => e.weight > 0);
@@ -185,7 +195,7 @@ export class Game {
       const remaining = entries.filter((e) => !exclude.has(e.value));
       if (remaining.length) entries = remaining;
     }
-    return weightedPick(this.rng, entries);
+    return weightedPick(rng, entries);
   }
 
   // 1 Coin for the first manual refresh each round, 2 for every one after.
@@ -197,6 +207,10 @@ export class Game {
     const player = this.players[p];
     if (free) {
       player.refreshesThisRound = 0; // new round: the discount comes back
+      if (this.splitShops) {
+        const mixed = this.rng.seed ^ Math.imul(this.round + 1, 0x9e3779b1) ^ Math.imul(p + 1, 0x85ebca6b);
+        this.shopRngs[p] = makeRng(mixed >>> 0);
+      }
     } else {
       const cost = this.refreshCost(p);
       if (player.coins < cost) return { ok: false, reason: 'Not enough Dollars to refresh Bets' };
@@ -204,6 +218,7 @@ export class Game {
       player.refreshesThisRound += 1;
     }
     const level = this.playerLevel(p);
+    const rng = this.shopRng(p);
     // Offers split evenly among the active mascots. Roguelike opens with two
     // ticket slots and grows one per drafted mascot up to the normal four;
     // leftovers after the even split go to random active mascots.
@@ -215,7 +230,7 @@ export class Game {
     }
     const extras = [...ids];
     while (slots.length < slotCount && extras.length) {
-      slots.push(extras.splice(Math.floor(this.rng() * extras.length), 1)[0]);
+      slots.push(extras.splice(Math.floor(rng() * extras.length), 1)[0]);
     }
     slots.sort((a, b) => ids.indexOf(a) - ids.indexOf(b));
     // One independent tier draw per slot (VBA GameSimRefreshCardShop), but a
@@ -225,7 +240,7 @@ export class Game {
     player.ticketSold = [true, true, true, true];
     slots.forEach((id, i) => {
       const used = drawn.get(id) || new Set();
-      const tier = this.drawTicketTier(level, used);
+      const tier = this.drawTicketTier(level, used, rng);
       used.add(tier);
       drawn.set(id, used);
       player.tickets[i] = id * 100 + tier;
@@ -275,15 +290,16 @@ export class Game {
     player.spells = [null, null];
     player.spellSold = [true, true];
     if (!pool.length || slots === 0) return;
-    const first = weightedPick(this.rng, pool);
+    const rng = this.shopRng(p);
+    const first = weightedPick(rng, pool);
     player.spells[0] = first;
     player.spellSold[0] = false;
     if (slots < 2) return;
-    let second = weightedPick(this.rng, pool);
+    let second = weightedPick(rng, pool);
     // VBA RefreshSpell: the two offers must differ — when the pool has more
     // than one option (a lone-mascot roguelike round at level 1 may not).
     if (new Set(pool.map((e) => e.value)).size > 1) {
-      while (second === first) second = weightedPick(this.rng, pool);
+      while (second === first) second = weightedPick(rng, pool);
     }
     player.spells[1] = second;
     player.spellSold[1] = false;
@@ -298,8 +314,14 @@ export class Game {
     if (player.ticketSold[slot]) return { ok: false, reason: 'Already bought this Bet this round' };
     const ticket = ticketById(player.tickets[slot]);
     if (player.coins < ticket.cost) return { ok: false, reason: 'Not enough Dollars to make this Bet' };
-    player.coins -= ticket.cost;
     player.ticketSold[slot] = true;
+    return { ok: true, ticket, placed: this.placeTicket(p, ticket) };
+  }
+
+  // Pay for a ticket and drop its bounties on the board.
+  placeTicket(p, ticket) {
+    const player = this.players[p];
+    player.coins -= ticket.cost;
     const base = this.steps[ticket.mascotId];
     const placed = [];
     for (const offset of [ticket.target1, ticket.target2]) {
@@ -308,15 +330,18 @@ export class Game {
       player.board[ticket.mascotId][step] = (player.board[ticket.mascotId][step] || 0) + ticket.reward;
       placed.push({ step, amount: ticket.reward });
     }
-    return { ok: true, ticket, placed };
+    return placed;
   }
 
   // --- Spells ------------------------------------------------------------
 
   // Steps a targeted spell may act on (steps holding EP on the relevant board).
   spellTargets(p, slot) {
+    return this.targetsFor(p, spellById(this.players[p].spells[slot]));
+  }
+
+  targetsFor(p, spell) {
     const player = this.players[p];
-    const spell = spellById(player.spells[slot]);
     if (!spell || !spell.needsTarget) return [];
     const owner = spell.targetsOpponent ? this.players[1 - p] : player;
     if (!owner) return [];
@@ -331,11 +356,18 @@ export class Game {
     if (this.over) return { ok: false, reason: 'Game is over' };
     if (!player.spells[slot]) return { ok: false, reason: 'No Manipulation in that slot' };
     if (player.spellSold[slot]) return { ok: false, reason: 'Already executed this Manipulation this round' };
-    const spell = spellById(player.spells[slot]);
+    const res = this.executeSpell(p, spellById(player.spells[slot]), targetStep);
+    if (res.ok) player.spellSold[slot] = true;
+    return res;
+  }
+
+  // Validate, pay for, and apply a spell — independent of the shop slots.
+  executeSpell(p, spell, targetStep = null) {
+    const player = this.players[p];
     if (player.ep < spell.cost) return { ok: false, reason: 'Not enough Gold for this Manipulation' };
 
     if (spell.needsTarget) {
-      const targets = this.spellTargets(p, slot);
+      const targets = this.targetsFor(p, spell);
       if (targets.length === 0) {
         return { ok: false, reason: `No Gold on any Steps for ${mascotById(spell.mascotId).name}` };
       }
@@ -346,8 +378,67 @@ export class Game {
 
     const result = this.applySpell(p, spell, targetStep);
     player.ep -= spell.cost;
-    player.spellSold[slot] = true;
     return { ok: true, spell, ...result };
+  }
+
+  // --- Simultaneous hidden rounds (online play) --------------------------
+  // Each device lets its own player act on the local game, records what they
+  // did, and keeps it secret. Once both are locked in, both devices rewind to
+  // the round-start snapshot and replay the two action lists in the same
+  // order, landing on identical state before the shared roll.
+
+  // Everything a player's mid-round actions can touch.
+  snapshotRound() {
+    return JSON.parse(JSON.stringify({ players: this.players, flags: this.flags }));
+  }
+
+  restoreRound(snap) {
+    const copy = JSON.parse(JSON.stringify(snap));
+    this.players = copy.players;
+    this.flags = copy.flags;
+  }
+
+  // Who resolves first alternates by round, so neither player always has
+  // their manipulations land last.
+  resolveOrder() {
+    return this.round % 2 === 0 ? [0, 1] : [1, 0];
+  }
+
+  // Replay one recorded action: {t:'buy', id}, {t:'refresh'} or
+  // {t:'spell', id, step}. Works from ticket/spell ids, not shop slots, so
+  // the other device never needs to know what this player's shop showed.
+  applyAction(p, action) {
+    const player = this.players[p];
+    if (action.t === 'buy') {
+      const ticket = ticketById(action.id);
+      if (!ticket) return { ok: false, reason: 'Unknown ticket' };
+      if (player.coins < ticket.cost) return { ok: false, reason: 'Not enough Dollars' };
+      return { ok: true, ticket, placed: this.placeTicket(p, ticket) };
+    }
+    if (action.t === 'refresh') {
+      const cost = this.refreshCost(p);
+      if (player.coins < cost) return { ok: false, reason: 'Not enough Dollars' };
+      player.coins -= cost;
+      player.refreshesThisRound += 1;
+      return { ok: true, cost };
+    }
+    if (action.t === 'spell') {
+      const spell = spellById(action.id);
+      if (!spell) return { ok: false, reason: 'Unknown Manipulation' };
+      return { ...this.executeSpell(p, spell, action.step ?? null), spell };
+    }
+    return { ok: false, reason: 'Unknown action' };
+  }
+
+  // Short fingerprint of the synced state, to catch two devices drifting apart.
+  checksum() {
+    const text = JSON.stringify([
+      this.round, this.steps, this.flags, this.news,
+      this.players.map((pl) => [pl.coins, pl.ep, pl.board, pl.tickets, pl.spells]),
+    ]);
+    let h = 2166136261;
+    for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+    return h >>> 0;
   }
 
   applySpell(p, spell, step) {
