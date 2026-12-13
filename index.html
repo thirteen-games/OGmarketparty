@@ -4,11 +4,32 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Market Party</title>
-  <link rel="stylesheet" href="style.css?v=19">
+  <script>
+    // Cache-busting. GitHub Pages lets browsers keep every file for 10
+    // minutes, and a reload does not always re-fetch modules that are
+    // imported by other modules — so a fresh deploy could keep running old
+    // code. This stamps the stylesheet and every module URL with this page's
+    // Last-Modified time, which Pages sets to the deploy time: each deploy
+    // gets new URLs, and a plain reload picks them up. Nothing to bump.
+    // (No Last-Modified header -> the stamp is "now", i.e. never cached.)
+    //
+    // Every file in src/ must be listed here. A module left out still loads,
+    // but without the stamp, so it can lag a deploy by up to 10 minutes.
+    (function () {
+      var modules = ['bot', 'data', 'engine', 'main', 'mascotArt', 'net', 'odds', 'rng', 'tutorial', 'ui'];
+      var stamp = Date.parse(document.lastModified);
+      var v = isNaN(stamp) ? Date.now() : stamp;
+      var imports = {};
+      modules.forEach(function (m) { imports['./src/' + m + '.js'] = './src/' + m + '.js?v=' + v; });
+      document.write('<link rel="stylesheet" href="style.css?v=' + v + '">');
+      document.write('<script type="importmap">' + JSON.stringify({ imports: imports }) + '<\/script>');
+    })();
+  </script>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎲</text></svg>">
 </head>
 <body>
   <div id="app"></div>
-  <script type="module" src="src/main.js"></script>
+  <!-- Imported (not src=) so the import map above applies to main.js too. -->
+  <script type="module">import './src/main.js';</script>
 </body>
 </html>
