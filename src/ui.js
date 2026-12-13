@@ -419,6 +419,7 @@ export class UI {
 
     this.renderGame();
     $('#roll-btn', this.root)?.setAttribute('disabled', '');
+    this.snapToBoard();
     for (const p of [0, 1]) this.highlightNewChips(p, before.players[p].board);
     this.floatSpend(opp, 'coins', before.players[opp].coins - g.players[opp].coins, '💵');
     this.floatSpend(opp, 'ep', before.players[opp].ep - g.players[opp].ep, GOLD);
@@ -1115,8 +1116,19 @@ export class UI {
     await this.runRoll();
   }
 
+  // Phones: bring the pinned board + dice to the very top of the screen (the
+  // top bar scrolls away) so the roll plays out with nothing else competing.
+  snapToBoard() {
+    if (!window.matchMedia('(max-width: 700px)').matches) return;
+    const main = $('main', this.root);
+    if (!main) return;
+    const top = Math.round(main.getBoundingClientRect().top + window.scrollY);
+    if (Math.abs(window.scrollY - top) > 2) window.scrollTo({ top, behavior: 'smooth' });
+  }
+
   // Roll the dice and play the whole between-rounds sequence.
   async runRoll() {
+    this.snapToBoard();
     const events = this.game.roll();
     if (this.net) {
       // The roll leaves both devices on identical state: start the next

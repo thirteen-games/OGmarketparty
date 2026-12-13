@@ -692,3 +692,75 @@ main {
   main { grid-template-columns: 1fr; }
   .board-tracks { height: 44vh; }
 }
+
+/* ---- Phones: the board and the Roll bar stay pinned; shops scroll beneath ---- */
+@media (max-width: 700px) {
+  :root { --board-h: 40vh; }
+  @supports (height: 1svh) { :root { --board-h: 40svh; } }
+
+  /* The top bar is secondary on a phone: compact, and it scrolls away. */
+  .topbar { position: static; gap: 6px; padding: 6px 8px; }
+  .topbar .brand span { display: none; }
+  .topbar .btn { padding: 5px 4px; font-size: 0.68rem; flex: 1 1 0; min-width: 0; white-space: nowrap; }
+  .topbar .brand svg { width: 24px; height: 24px; }
+  .news-banner { order: 5; flex-basis: 100%; min-width: 0; font-size: 0.8rem; padding: 4px 8px; }
+
+  main { padding: 0 0 40px; gap: 0; }
+  .side { display: contents; } /* roll bar, shops and log become direct rows of main */
+  .panels, .log-panel { margin: 10px 8px 0; }
+
+  .board {
+    position: sticky; top: 0; z-index: 6; height: var(--board-h);
+    display: flex; flex-direction: column;
+    border-radius: 0; border-width: 0; box-shadow: none;
+  }
+  .board-heads { gap: 3px; padding: 4px 4px 0; }
+  .board-tracks { flex: 1; min-height: 0; height: auto; gap: 3px; padding: 0 4px 4px; }
+  .lane, .lane-label { flex: 1 1 0; min-width: 0; }
+  .lane-label { padding: 4px; gap: 4px; border-bottom-width: 3px; }
+  .lane-label svg { width: 26px; height: 26px; flex: none; }
+  .lane-label b { font-size: 0.78rem; }
+  .lane-label .class-tag, .lane-label .stats-btn { display: none; }
+  .lane-sub { font-size: 0.62rem; overflow: hidden; text-overflow: ellipsis; }
+  .lane-sub .flag { display: block; }
+  .step-num { min-width: 16px; font-size: 0.6rem; }
+  .chip { min-width: 24px; padding: 0 5px; font-size: 0.8rem; }
+  .token svg { width: 34px; height: 34px; }
+
+  /* Roll bar: pinned right under the board, one die under each lane. */
+  .roll-panel {
+    position: sticky; top: var(--board-h); z-index: 6;
+    border-radius: 0; border-width: 0 0 1px; padding: 6px 4px 8px;
+    box-shadow: 0 6px 12px rgba(27, 36, 64, 0.28);
+  }
+  .roll-head { margin: 0 4px 6px; gap: 8px; }
+  .roll-actions { flex: none; gap: 6px; }
+  .roll-actions .btn { white-space: nowrap; }
+  .roll-panel .round-info { font-size: 0.82rem; }
+  .roll-panel .round-info b { font-size: 1rem; }
+  .btn-roll { padding: 9px 22px; font-size: 1.05rem; white-space: nowrap; }
+  .dice-row { gap: 3px; }
+  .die-slot { border-width: 2px; padding: 4px 2px; min-width: 0; }
+  .die-mascot, .die-chart, .die-slot .mystery-q { display: none; }
+  .die-col { flex-direction: row; gap: 5px; }
+  .d10 { width: 34px; height: 34px; }
+  .die-num { font-size: 0.8rem; }
+  .die-result { font-size: 0.62rem; line-height: 1.1; max-width: 46px; text-align: center; }
+  .alert-tri { width: 20px; height: 20px; top: -8px; right: -4px; }
+
+  .player-head { gap: 10px; flex-wrap: wrap; padding: 7px 10px; }
+  .player-head > b { font-size: 0.95rem; }
+  .overlay-card { padding: 18px 16px; max-width: 94vw; }
+  .start-screen { padding: 10px; }
+  .start-card { padding: 22px 14px; max-width: 100%; min-width: 0; }
+  .start-card h1 { font-size: 2rem; }
+  .start-mascots { flex-wrap: wrap; justify-content: center; }
+  .start-mascots svg { width: 44px; height: 44px; }
+  .mode-grid { gap: 8px 10px; }
+  .mode-col { min-width: 0; }
+  .mode-tile { padding: 14px 6px 12px; }
+  .tile-emoji { font-size: 1.8rem; }
+  .tile-name { font-size: 1rem; }
+  .lane-sub b { display: inline; font-size: 0.72rem; }
+  .reveal-banner { top: 8px; }
+}
