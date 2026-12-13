@@ -5,7 +5,7 @@ import { collectProbability, oddsLabel } from '../src/odds.js';
 import { BOT_LEVELS, botTakeTurn } from '../src/bot.js';
 import {
   MASCOTS, TICKETS, SPELLS, CONFIG, ROGUE, ROGUE_DIFFICULTIES, START_STEP, NEWS_TABLE,
-  epLevelFor, ticketById, spellById, SPELL_TYPES,
+  epLevelFor, ticketById, ticketTier, ticketsForTier, spellById, SPELL_TYPES, PAYOUT_RATIOS,
 } from '../src/data.js';
 
 test('new game starts with prototype defaults', () => {
@@ -49,12 +49,56 @@ test('every mascot has exactly 10 equally likely rolls', () => {
   for (const m of MASCOTS) assert.equal(m.rolls.length, 10);
 });
 
-test('ticket data is complete: 6 mascots x 6 tiers', () => {
-  assert.equal(TICKETS.length, 36);
+test('ticket data is complete: 6 mascots x 6 tiers, plus 10 short-step Legendaries', () => {
+  assert.equal(TICKETS.length, 46);
+  assert.equal(new Set(TICKETS.map((t) => t.id)).size, TICKETS.length);
   for (const t of TICKETS) {
     assert.ok(t.cost > 0 && t.reward > 0);
     assert.equal(Math.floor(t.id / 100), t.mascotId);
+    assert.ok(PAYOUT_RATIOS[t.cost] > 0, `no payout ratio for cost ${t.cost}`);
   }
+  for (const m of MASCOTS) {
+    for (const tier of [1, 2, 3, 4, 5]) assert.equal(ticketsForTier(m.id, tier).length, 1);
+    const legends = ticketsForTier(m.id, 10);
+    assert.equal(legends.length, m.id === 1 || m.id === 3 ? 2 : 3, `${m.name} legendaries`);
+    for (const t of legends) assert.equal(t.rarity, 'Legendary');
+  }
+});
+
+test('short-step Legendaries: one roll forced the right way always pays', () => {
+  for (const t of TICKETS.filter((x) => x.rarity === 'Legendary' && x.cost < 10)) {
+    const m = MASCOTS.find((x) => x.id === t.mascotId);
+    const targets = [t.target1, t.target2].filter((o) => o !== null);
+    // every direction the ticket bets on: a roll forced that way hits a target
+    for (const dir of new Set(targets.map(Math.sign))) {
+      for (const face of m.rolls.filter((r) => Math.sign(r) === dir)) {
+        assert.ok(targets.some((o) => Math.sign(o) === dir && Math.abs(face) >= Math.abs(o)),
+          `ticket ${t.id}: a ${face} misses`);
+      }
+    }
+  }
+});
+
+test('shop: every mascot Legendary can be offered, and one mascot never shows a ticket twice', () => {
+  const seen = new Set();
+  for (let seed = 0; seed < 60; seed++) {
+    const g = new Game({ mode: 1, seed });
+    g.players[0].ep = 600; // level 5: Legendary weight is highest
+    for (let i = 0; i < 20; i++) {
+      g.refreshTickets(0, { free: true });
+      const offers = g.players[0].tickets.filter(Boolean);
+      assert.equal(new Set(offers).size, offers.length, `seed ${seed}: duplicate offer ${offers}`);
+      for (const id of offers) {
+        const t = ticketById(id);
+        assert.ok(t, `seed ${seed}: unknown ticket ${id}`);
+        if (t.rarity === 'Legendary') seen.add(id);
+      }
+    }
+  }
+  const active = new Set();
+  for (const t of TICKETS) if (t.rarity === 'Legendary') active.add(t.id);
+  // classic games field 4 of the 6 mascots, so sweep enough seeds to see them all
+  assert.deepEqual([...seen].sort(), [...active].sort());
 });
 
 test('buying a ticket places EP at mascot step + offsets and charges coins', () => {
@@ -464,7 +508,7 @@ test('roguelike: starts with a 2-mascot choice; everything scopes to the roster'
 });
 
 test('roguelike: slots and spells grow with the roster; rarity unlocks by round', () => {
-  const tierOf = (id) => id % 100;
+  const tierOf = (id) => ticketTier(ticketById(id));
   for (let seed = 0; seed < 25; seed++) {
     const g = new Game({ mode: 'rogue', seed });
     g.players[0].ep = 600; // level 5, where epic/legendary weights are highest

@@ -6,7 +6,7 @@ import {
   BOARD_MIN, BOARD_MAX, START_STEP, CONFIG, ROGUE, ROGUE_DIFFICULTIES,
   MASCOTS, MASCOTS_PER_GAME, TICKETS, SPELLS, TICKET_TIER_WEIGHTS, SPELL_TYPE_WEIGHTS,
   NEWS_TABLE, SPELL_TYPES,
-  mascotById, ticketById, spellById, epLevelFor,
+  mascotById, ticketById, ticketsForTier, spellById, epLevelFor,
 } from './data.js';
 import { makeRng, weightedPick } from './rng.js';
 
@@ -178,7 +178,8 @@ export class Game {
       .map(([tier, w]) => ({ value: Number(tier), weight: w[level - 1] }))
       .filter((e) => e.weight > 0);
     // Roguelike rarity gates by round: Super Rare (tier 4) can appear from
-    // round 4, Epic (tier 5) from round 7, Legendary (tier 10) from round 10.
+    // round 4, Epic (tier 5) from round 7, Legendary (tier 10, every cost)
+    // from round 10.
     // The shop serving round N+1 is drawn while this.round === N. Relative
     // odds among the allowed tiers hold.
     if (this.rogue) {
@@ -234,16 +235,24 @@ export class Game {
     }
     slots.sort((a, b) => ids.indexOf(a) - ids.indexOf(b));
     // One independent tier draw per slot (VBA GameSimRefreshCardShop), but a
-    // mascot holding several slots never shows the same ticket twice.
-    const drawn = new Map();
+    // mascot holding several slots never shows the same ticket twice. A tier
+    // with several tickets (the Legendaries) offers one of them at random and
+    // only counts as used up once all of them are on offer.
+    const drawn = new Map();   // mascot id -> tiers with nothing left to offer
+    const offered = new Set(); // ticket ids already in this shop
     player.tickets = [null, null, null, null];
     player.ticketSold = [true, true, true, true];
     slots.forEach((id, i) => {
       const used = drawn.get(id) || new Set();
       const tier = this.drawTicketTier(level, used, rng);
-      used.add(tier);
+      const pool = ticketsForTier(id, tier);
+      const fresh = pool.filter((t) => !offered.has(t.id));
+      const from = fresh.length ? fresh : pool;
+      const ticket = from.length > 1 ? from[Math.floor(rng() * from.length)] : from[0];
+      offered.add(ticket.id);
+      if (fresh.length <= 1) used.add(tier);
       drawn.set(id, used);
-      player.tickets[i] = id * 100 + tier;
+      player.tickets[i] = ticket.id;
       player.ticketSold[i] = false;
     });
     return { ok: true };

@@ -27,31 +27,36 @@ export const CONFIG = {
 // Tuned by simulation across four player archetypes (max-spend / saver /
 // half-spend / gate-aware spend-then-save); with the round-based rarity
 // unlocks (Super Rare R4 / Epic R7 / Legendary R10) and the round-8 news
-// unlock this deliberately hard ladder sims at 33/43/43/57% win rates —
+// unlock this deliberately hard ladder sims at 42/43/43/55% win rates —
 // flexible, gate-aware play is the clear best strategy, and rigid styles
-// lose more runs than they win.
+// lose more runs than they win. (The finish was 1500 until the cost-6/7
+// Legendaries arrived: they lifted spenders to 54/43/43/64, and 1600
+// pulls gate-aware play back to where it was.)
 export const ROGUE = {
   rounds: 15,
-  targets: { 3: 50, 6: 300, 9: 600, 12: 1000, 15: 1500 },
+  targets: { 3: 50, 6: 300, 9: 600, 12: 1000, 15: 1600 },
   bonuses: { 3: { over: 80, coins: 7 } },
 };
 
 // Difficulty ladders. Normal aliases ROGUE.targets/bonuses (same objects),
 // so the balance-sim scripts' --gates/--bonus overrides keep mutating the
-// config a default game actually reads. All three simulated 2026-08-30 with
-// the four-archetype pipeline, under the roguelike news rules (alerts
-// locked until the forced round-7 draw, one live at a time); win rates
-// quoted as max-spend / saver / half-spend / gate-aware spend->save:
-//   easy   88/79/79/96  — forgiving gates, one stretch bonus
-//   normal 33/43/43/57  — the locked-in hard ladder above
-//   hard   13/10/11/23  — the R6 gate at 400 crushes rigid savers (14%
+// config a default game actually reads. All three re-simulated 2026-12-13
+// with the four-archetype pipeline after the cost-6/7 Legendaries were
+// added, under the roguelike news rules (alerts locked until the forced
+// round-7 draw, one live at a time); win rates quoted as max-spend / saver /
+// half-spend / gate-aware spend->save:
+//   easy   94/79/80/95  — forgiving gates, one stretch bonus
+//   normal 42/43/43/55  — the locked-in hard ladder above
+//   hard   15/10/10/23  — the R6 gate at 400 crushes rigid savers (14%
 //                         survival), the middle gates grind spenders, and
-//                         the 1600 finish still cuts ~28% of gate-aware
-//                         runs that earn R12. Every gate stays live for
-//                         every style. (R9/R12 at 800/1200 simmed
-//                         11/8/9/19; a 1800 finish inverted the mode —
-//                         savers alive at R12 finished 100% while
-//                         gate-aware died at the door.)
+//                         the 1700 finish cuts ~38% of gate-aware runs
+//                         that earn R12. Every gate stays live for every
+//                         style. (The finish was 1600 before the cheap
+//                         Legendaries, which simmed 27/10/11/30 there.
+//                         Earlier: R9/R12 at 800/1200 simmed 11/8/9/19; a
+//                         1800 finish inverted the mode — savers alive at
+//                         R12 finished 100% while gate-aware died at the
+//                         door.)
 export const ROGUE_DIFFICULTIES = {
   easy: {
     label: 'Easy',
@@ -69,7 +74,7 @@ export const ROGUE_DIFFICULTIES = {
   hard: {
     label: 'Hard',
     emoji: '💀',
-    targets: { 3: 60, 6: 400, 9: 750, 12: 1150, 15: 1600 },
+    targets: { 3: 60, 6: 400, 9: 750, 12: 1150, 15: 1700 },
     bonuses: { 3: { over: 90, coins: 7 } },
   },
 };
@@ -149,8 +154,11 @@ export const MASCOTS = [
 export const MASCOTS_PER_GAME = 4;
 
 // Betting tickets (Betting Tickets Table797, S28:AJ51).
-// id = mascotId*100 + tier. target offsets are relative to the mascot's step
-// at purchase time; tickets with target2 place the reward on BOTH steps.
+// id = mascotId*100 + tier, where tier is the cost for tiers 1-5 and 10. Each
+// mascot's extra Legendaries (cost 6-7) share tier 10 and take ids
+// mascotId*100 + 11 / 12 — see ticketTier / ticketsForTier below. target
+// offsets are relative to the mascot's step at purchase time; tickets with
+// target2 place the reward on BOTH steps.
 // `difficulty` is the designer's original hand-written label, kept for
 // reference only — the game now computes live odds instead (see odds.js).
 export const TICKETS = [
@@ -195,11 +203,29 @@ export const TICKETS = [
   { id: 210, mascotId: 2, rarity: 'Legendary', difficulty: 'Hard',      cost: 10, reward: 247, target1: 11, target2: -9 },
   { id: 310, mascotId: 3, rarity: 'Legendary', difficulty: 'Hard',      cost: 10, reward: 184, target1: 3,  target2: -1 },
   { id: 410, mascotId: 4, rarity: 'Legendary', difficulty: 'Hard',      cost: 10, reward: 199, target1: 7,  target2: -5 },
+  // Short-step Legendaries: every target is the mascot's smallest move in
+  // that direction, so one roll forced that way (Mascot Up/Down, or a news
+  // alert) is a certain hit. Parity-priced at the Legendary 2.1x ratio.
+  // Mousey and Wolf get one two-target ticket each; the rest get one per
+  // direction. Wolf's two targets point the same way (Up 1 and Up 2).
+  { id: 111, mascotId: 1, rarity: 'Legendary', difficulty: 'Very Easy', cost: 6,  reward: 75,  target1: 1,  target2: -1 },
+  { id: 311, mascotId: 3, rarity: 'Legendary', difficulty: 'Very Easy', cost: 6,  reward: 60,  target1: 1,  target2: 2 },
+  { id: 411, mascotId: 4, rarity: 'Legendary', difficulty: 'Very Easy', cost: 7,  reward: 162, target1: 2,  target2: null },
+  // Same objective as Flixy's 2-cost Common (402) — an accepted overlap.
+  { id: 412, mascotId: 4, rarity: 'Legendary', difficulty: 'Easy',      cost: 7,  reward: 193, target1: -1, target2: null },
+  { id: 211, mascotId: 2, rarity: 'Legendary', difficulty: 'Very Easy', cost: 7,  reward: 160, target1: 2,  target2: null },
+  { id: 212, mascotId: 2, rarity: 'Legendary', difficulty: 'Easy',      cost: 7,  reward: 210, target1: -4, target2: null },
+  { id: 511, mascotId: 5, rarity: 'Legendary', difficulty: 'Very Easy', cost: 7,  reward: 162, target1: -2, target2: null },
+  { id: 512, mascotId: 5, rarity: 'Legendary', difficulty: 'Easy',      cost: 7,  reward: 204, target1: 3,  target2: null },
+  { id: 611, mascotId: 6, rarity: 'Legendary', difficulty: 'Easy',      cost: 7,  reward: 171, target1: -2, target2: null },
+  { id: 612, mascotId: 6, rarity: 'Legendary', difficulty: 'Medium',    cost: 7,  reward: 226, target1: 6,  target2: null },
 ];
 
 // Ticket tier drop weights per EP level (Betting Tickets G8:O31; identical for
 // every mascot, so weights are stored once per tier). The shop draws a tier
-// independently for each mascot, then offers ticket mascotId*100 + tier.
+// independently for each mascot, then offers one of that mascot's tickets in
+// the tier: there is exactly one for tiers 1-5, and tier 10 picks evenly
+// among the mascot's Legendaries (cost 6, 7 or 10).
 export const TICKET_TIER_WEIGHTS = {
   //        L1  L2  L3  L4  L5
   1:  [43, 30, 20, 15, 15],
@@ -213,7 +239,7 @@ export const TICKET_TIER_WEIGHTS = {
 // Payout multiplier by ticket cost (from the prototype's "Drop Rates and
 // more info" Stats Geek box). Informational: higher-cost tickets pay
 // proportionally more EP per coin.
-export const PAYOUT_RATIOS = { 1: 1.0, 2: 1.1, 3: 1.2, 4: 1.35, 5: 1.7, 10: 2.1 };
+export const PAYOUT_RATIOS = { 1: 1.0, 2: 1.1, 3: 1.2, 4: 1.35, 5: 1.7, 6: 2.1, 7: 2.1, 10: 2.1 };
 
 // Spells (Game simulation Table9, BG10:BK41). id = mascotId*100 + (50 + type).
 // type: 1 double, 2 halve (opponent), 3 move closer, 4 steal (opponent),
@@ -312,6 +338,16 @@ export function mascotById(id) {
 
 export function ticketById(id) {
   return TICKETS.find((t) => t.id === id);
+}
+
+// The drop tier a ticket belongs to (a TICKET_TIER_WEIGHTS key): every
+// Legendary is tier 10 whatever it costs; otherwise the tier is the cost.
+export function ticketTier(ticket) {
+  return ticket.rarity === 'Legendary' ? 10 : ticket.cost;
+}
+
+export function ticketsForTier(mascotId, tier) {
+  return TICKETS.filter((t) => t.mascotId === mascotId && ticketTier(t) === tier);
 }
 
 export function spellById(id) {

@@ -5,7 +5,7 @@ import {
   MASCOTS, CONFIG, ROGUE, ROGUE_DIFFICULTIES, BOARD_MIN, BOARD_MAX, START_STEP,
   TICKETS, SPELLS, EP_LEVELS, NEWS_TABLE, NEWS_EMOJI,
   TICKET_TIER_WEIGHTS, SPELL_TYPE_WEIGHTS, PAYOUT_RATIOS,
-  mascotById, ticketById, spellById,
+  mascotById, ticketById, ticketTier, spellById,
 } from './data.js';
 import { mascotSvg } from './mascotArt.js';
 import { collectProbability, oddsLabel } from './odds.js';
@@ -1903,10 +1903,14 @@ export class UI {
     const tiers = Object.keys(TICKET_TIER_WEIGHTS).map(Number);
     const levelIdx = [0, 1, 2, 3, 4];
     const ticketSums = levelIdx.map((i) => tiers.reduce((s, t) => s + TICKET_TIER_WEIGHTS[t][i], 0));
+    // Tier 10 is every Legendary, whatever it costs (6, 7 or 10).
+    const tierCosts = (t) => [...new Set(TICKETS.filter((x) => ticketTier(x) === t).map((x) => x.cost))]
+      .sort((a, b) => a - b).join(' / ');
     const ticketRows = tiers.map((t) => `
-      <tr><td>💵${t}</td>${levelIdx.map((i) =>
+      <tr><td>💵${tierCosts(t)}</td>${levelIdx.map((i) =>
         `<td>${Math.round((TICKET_TIER_WEIGHTS[t][i] / ticketSums[i]) * 100)}%</td>`).join('')}</tr>`).join('');
-    const payoutRows = tiers.map((t) => `<tr><td>💵${t}</td><td>${PAYOUT_RATIOS[t].toFixed(2)}x</td></tr>`).join('');
+    const payoutRows = Object.keys(PAYOUT_RATIOS).map(Number)
+      .map((c) => `<tr><td>💵${c}</td><td>${PAYOUT_RATIOS[c].toFixed(2)}x</td></tr>`).join('');
 
     const spellNames = {
       51: 'Double', 52: 'Halve <span class="hint">(2P only)</span>', 53: 'Move Gold',
@@ -1922,8 +1926,8 @@ export class UI {
     const overlay = this.modal(`
       <h2>🤓 Drop Rates and more info</h2>
       <h3 class="geek-h3">Betting Tickets</h3>
-      <p class="hint">Tickets cost 1, 2, 3, 4, 5, or 10 Dollars. As your Gold Level goes up, you're
-        more likely to see higher-cost tickets in the shop:</p>
+      <p class="hint">Tickets cost 1 to 7 or 10 Dollars (6, 7 and 10 are the Legendaries). As your
+        Gold Level goes up, you're more likely to see higher-cost tickets in the shop:</p>
       <table class="stats-table full">
         <tr><th>Cost</th><th>Lvl 1</th><th>Lvl 2</th><th>Lvl 3</th><th>Lvl 4</th><th>Lvl 5</th></tr>
         ${ticketRows}

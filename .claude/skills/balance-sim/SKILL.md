@@ -45,8 +45,8 @@ import the game's own engine, so they can never drift from real rules).
   cost). The spend-then-save archetype is also gate-aware: with an unmet
   checkpoint at most two rounds out it reverts to max spending. The
   locked-in config (round-based rarity unlocks SR R4 / Epic R7 / Legendary
-  R10; gates 50/300/600/1000/1500, single +7 bonus at R3/80+) sims at
-  44/47/47/62% win rates — a deliberately hard ladder where gate-aware
+  R10; gates 50/300/600/1000/1600, single +7 bonus at R3/80+) sims at
+  42/43/43/55% win rates — a deliberately hard ladder where gate-aware
   spend-then-save is the clear winningest strategy and rigid styles lose
   more than they win. 400-run rates carry ±3 points of noise; use
   paired-seed A/B runs before attributing small shifts to a change.
